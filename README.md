@@ -1,7 +1,7 @@
 <h1 align="center">content-brief-builder</h1>
 
 <p align="center">
-  <strong>Turn the pages already ranking into a brief — what everyone covers, and what nobody does.</strong>
+  <strong>Build a content brief from the pages that rank for your topic.</strong>
 </p>
 
 <p align="center">
@@ -13,42 +13,55 @@
 
 ---
 
-A content brief is only useful if it tells you two different things: the sections you cannot leave out, and the ones nobody has bothered to write. Most brief generators flatten both into one undifferentiated list of "topics to include", which is how you end up with the eleventh identical article on a subject.
+You give it competitor URLs (3 to 8 works well). It reads them and writes a brief with:
 
-This reads the pages competing for your topic and splits their coverage in half:
+- **Table stakes:** H2 and H3 topics on at least half of the pages, and on at least 2.
+- **Gaps:** topics only one page covers (up to 12).
+- **Questions:** from headings, body text and `FAQPage` schema.
+- **Vocabulary:** terms used by more than one competitor.
+- **Targets:** word count (median to 75th percentile), plus headings, images, tables and list items (75th percentile).
 
-- **Table stakes** — sections most competitors treat as mandatory. Skipping one is how a page reads incomplete.
-- **Coverage gaps** — sections exactly one competitor covers. The cheapest available route to being the most complete page on the topic.
-
-It also extracts the questions the field answers (headings, prose, and `FAQPage` schema), the vocabulary that recurs across competitors rather than within one page, and structural targets — word count, subheadings, images, tables — taken from the competitors themselves.
-
-There is **no SERP API here**, which is why there is no key to configure: you supply the URLs. Three to eight competitors is the useful range.
+It doesn't use a SERP API, so there's no key to set up. Output from the bundled fixtures, four short made-up pages (shortened here):
 
 ```
-Content Brief — hiking water filter
+Content Brief: hiking water filter
 ============================================================================
   built from 4 competing pages
-  word target: 1,850–2,400   (competitors range 1,120–2,900)
-  structure:   7 headings · 4 images · 2 tables · 11 list items
-  schema seen: FAQPage (3), Article (2)
+  word target: 136–157   (competitors range 114–223)
+  structure:   5 headings · 2 images · 1 tables · 3 list items
+  schema seen: FAQPage (3), Question (3)
 
-  TABLE STAKES — covered by most competitors, skip at your peril
+  COVERED BY MOST COMPETITORS
     4/4  Flow rate and how it degrades
     3/4  Filter types explained
     2/4  Viruses and purifiers
 
-  ONLY ONE COMPETITOR COVERS THESE — cheapest way to be more complete
+  COVERED BY ONLY ONE COMPETITOR
+    · What a filter does not remove
     · Maintenance and freezing
-    · Field repair and spares
-    · Regulations for treated water
+    · How much should you spend?
+    ...
 
   QUESTIONS TO ANSWER
-    3/4   Do water filters remove viruses?
-    2/4   How often should you backflush a filter?
+    1/4   What a filter does not remove
+    1/4   How much should you spend?
+    1/4   Do water filters remove viruses?
+    ...
 
-  VOCABULARY — terms used across the field (pages/mentions)
-    hollow fibre (4/4) · flow rate (4/4) · backflush (4/4)
+  TERMS COMPETITORS USE (pages/competitors)
+    filters (4/4) · filter (4/4) · water (4/4)
+    ...
 ```
+
+## Install
+
+```bash
+git clone https://github.com/neovalabs/content-brief-builder.git
+cd content-brief-builder
+python3 content_brief_builder.py URL1 URL2 URL3
+```
+
+Python 3.8+, standard library only. Nothing to `pip install`.
 
 ## Usage
 
@@ -58,48 +71,44 @@ python3 content_brief_builder.py --urls competitors.txt --topic "..." --out brie
 python3 content_brief_builder.py --urls competitors.txt --json > brief.json
 ```
 
-`--out` writes a markdown brief you can hand straight to a writer — targets table, must-cover list, gaps, questions, vocabulary and sources.
+| Flag | Default | What it does |
+|---|---|---|
+| `--urls FILE` | | Text file of URLs, one per line |
+| `--topic` | empty | Keyword used to label the brief |
+| `--questions` | 15 | Questions listed |
+| `--out FILE` | | Writes the brief as markdown: targets table, must-cover list, gaps, questions, vocabulary and sources |
+| `--workers` | 4 | Parallel fetches |
+| `--delay` | 0.3 | Seconds each worker waits before a fetch |
+| `--json` | off | JSON output |
+| `--selftest` | | Runs the built-in tests |
+| `-q`, `--quiet` | off | No progress messages |
 
-Try it instantly on the bundled fixture — four synthetic competitor pages with deliberately overlapping and diverging coverage:
+To try it on the fixtures:
 
 ```bash
 python3 content_brief_builder.py "fixtures/*.html" --topic "hiking water filter" --delay 0
 ```
 
-Verify the internals — heading clustering, stemming, consensus rules and the two clustering regressions described below:
-
 ```bash
 python3 content_brief_builder.py --selftest
 ```
 
-## How the clustering works
+## How headings are grouped
 
-Grouping headings across sites is the whole game, and the naive version fails in three specific ways. All three are fixed here and pinned by tests:
+- Words are stemmed, so "Cleaning the filter" matches "How to clean the filter".
+- Words that appear in many headings, often the topic name itself, count for less than the words that set a section apart.
+- A heading joins a group if it matches any heading already in it.
+- With 3 or more pages, a heading with the same wording on about 80% of them (at least 3) is treated as template text, such as a newsletter box, and dropped.
 
-**Morphology.** "Cleaning the filter" and "How to clean the filter" share one token out of three and score 0.33 on plain overlap — they never merge. A crude suffix stemmer is applied before comparison.
+## Limits
 
-**The head term drowns everything.** On a page set about water filters, the word "filter" appears in nearly every heading, so raw token overlap decides "Filter types" and "Filters versus purifiers" are the same section. Tokens are IDF-weighted, so the topic's own name carries almost no weight and the distinguishing words carry it all.
-
-**Groups must not get harder to join as they grow.** Comparing a candidate against the union of a group's tokens means every heading absorbed adds high-weight tokens that push the next candidate below threshold — one topic fragments into two, each looking like a minority position. Matching is single-link: a heading joins if it matches *any* member.
-
-## Reading the output honestly
-
-**Template headings are dropped.** A heading whose wording is byte-identical across nearly every page — "Subscribe to our newsletter!", "About us" — is furniture, not a topic. Genuine consensus varies in phrasing, which is why the clustering is fuzzy in the first place.
-
-
-**Chrome is detected by class, not just by tag.** Most CMS themes build menus, related-post rails and share bars out of plain `<div>`s rather than `<nav>`. Tested against a live WordPress site, tag-only detection counted **341 "content" links and 261 list items on every page** — identical figures across pages, which is the signature of template markup. Class/id/role detection brings that to 37 links and 3–12 list items. `entry-header` and `post-header` are deliberately *not* treated as chrome, because that is where most themes put the H1.
-
-
-**It matches words, not meaning.** "Maintenance and freezing" and "Storage and winter care" are the same section to a human and unrelated to this tool. Expect some genuine topics to appear twice in the gaps list — skim it before treating an entry as whitespace.
-
-**Consensus needs a real corpus.** A topic on a single page is never table stakes regardless of how few competitors you supply, but with two or three competitors "most of them" is a weak claim. Four to eight gives the split meaning.
-
-**Word targets describe the field, not the ideal.** If every competitor is padded, the target inherits the padding. Use it as a floor for completeness, not a quota to fill.
-
-**You choose the competitors, so you choose the answer.** Feeding it the pages you wish you competed with produces a brief for a topic you do not rank for. Take the actual top results for the query.
-
-**Pages are read as served.** Client-rendered content is invisible here — and often to crawlers too.
+- It matches words, not meaning. "Maintenance and freezing" and "Storage and winter care" show up as separate topics, so read the gap list before using it.
+- With 2 or 3 competitors, "most of them" doesn't say much.
+- Word targets describe the competitors. They aren't a quota.
+- The brief is only as good as the URLs. Use the actual top results for the query.
+- Menus, related posts and share bars are skipped by tag and by class, id or role. In a test on a live WordPress site, skipping by tag alone counted 341 "content" links and 261 list items on every page; adding class, id and role brought that to 37 links and 3 to 12 list items. `entry-header` and `post-header` classes aren't skipped, and neither are wrapper classes such as `has-sidebar`. A `<header>` element is skipped unless it's inside `<article>`, `<section>` or `<main>`, so an H1 there is read.
+- It reads the HTML as served. Content added by JavaScript isn't seen.
 
 ## License
 
-MIT © [SEO Pro Check](https://seoprocheck.com) · built by [@seoprocheck](https://github.com/seoprocheck).
+MIT license. Made by [Neova Labs](https://neovalabs.net), first published by [SEO ProCheck](https://seoprocheck.com).

@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """
-content-brief-builder — turn the pages already ranking into a content brief.
+content-brief-builder: build a content brief from competing pages.
 
-Give it the URLs competing for your target topic. It reads their outlines,
-vocabulary, questions and structure, then separates what EVERY competitor covers
-(table stakes you cannot skip) from what only ONE covers (the gap you can own),
-and writes a brief.
+Give it the URLs that rank for your topic. It reads their headings, text,
+questions and structure, lists the topics at least half of them cover and the
+topics only one covers, and writes a brief.
 
-No SERP API, no keys, no dependencies — you supply the URLs, it does the reading.
+No SERP API or keys; you supply the URLs. Standard library only.
 
-MIT © SEO Pro Check
+MIT License. https://github.com/neovalabs/content-brief-builder
 """
 from __future__ import annotations
 
@@ -28,7 +27,7 @@ import urllib.request
 from collections import Counter
 from html.parser import HTMLParser
 
-UA = "content-brief-builder/1.0 (+https://github.com/seoprocheck/content-brief-builder)"
+UA = "content-brief-builder/1.0 (+https://github.com/neovalabs/content-brief-builder)"
 CHROME_TAGS = {"script", "style", "nav", "header", "footer", "aside", "form",
                "noscript", "svg", "template", "button", "select"}
 
@@ -52,6 +51,8 @@ def is_chrome_attrs(attrs):
     """Site chrome by class/id/role. Deliberately does NOT match entry-header or
     post-header — those hold the H1 on most themes."""
     blob = " ".join(filter(None, (attrs.get("class"), attrs.get("id"), attrs.get("role"))))
+    # "has-sidebar" describes the wrapper around the content, not a sidebar.
+    blob = " ".join(t for t in blob.split() if not re.match(r"(has|with|no|without)[-_]", t, re.I))
     if not blob:
         return False
     if attrs.get("role") in ("navigation", "banner", "contentinfo", "complementary", "search"):
@@ -103,7 +104,10 @@ class BriefParser(HTMLParser):
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         chrome = False
-        if tag in CHROME_TAGS:
+        # A <header> inside an article, section or main holds the page's own H1.
+        own_header = (tag == "header" and not is_chrome_attrs(a) and
+                      any(t in ("article", "section", "main") for t, _ in self._stack))
+        if tag in CHROME_TAGS and not own_header:
             if tag == "script" and (a.get("type") or "").lower() == "application/ld+json":
                 self._in_jsonld = True
             chrome = True
@@ -148,7 +152,7 @@ class BriefParser(HTMLParser):
                     closed_chrome = True
                 if t == tag:
                     break
-        if closed_chrome or tag in CHROME_TAGS:
+        if closed_chrome or (tag in CHROME_TAGS and tag != "header"):
             return
         if tag == "title":
             self._in_title = False
@@ -394,7 +398,7 @@ def term_coverage(pages, top=25):
         if " " not in t and tf[t] < 4:
             continue
         scored.append({"term": t, "pages": d, "share": d / float(n), "mentions": tf[t]})
-    scored.sort(key=lambda x: (-x["pages"], -x["mentions"]))
+    scored.sort(key=lambda x: (-x["pages"], -x["mentions"], x["term"]))
     return scored[:top]
 
 
@@ -448,7 +452,7 @@ def build_brief(pages, topic, args):
 # ─────────────────────────────────────────────────────────────────────────────
 def render(b):
     print()
-    print("Content Brief" + (" — %s" % b["topic"] if b["topic"] else ""))
+    print("Content Brief" + (": %s" % b["topic"] if b["topic"] else ""))
     print("=" * 76)
     print("  built from %d competing pages" % b["competitors"])
     w = b["word_target"]
@@ -459,14 +463,14 @@ def render(b):
     if b["schema_seen"]:
         print("  schema seen: %s" % ", ".join("%s (%d)" % (t, c) for t, c in b["schema_seen"][:6]))
     print()
-    print("  TABLE STAKES — covered by most competitors, skip at your peril")
+    print("  COVERED BY MOST COMPETITORS")
     for m in b["must_cover"]:
         print("    %d/%d  %s" % (m["competitors"], b["competitors"], m["topic"]))
     if not b["must_cover"]:
-        print("    (no topic reached consensus — the competitors disagree on structure)")
+        print("    (no topic is covered by enough competitors)")
     print()
     if b["gaps"]:
-        print("  ONLY ONE COMPETITOR COVERS THESE — cheapest way to be more complete")
+        print("  COVERED BY ONLY ONE COMPETITOR")
         for g in b["gaps"]:
             print("    · %s" % g["topic"])
         print()
@@ -477,7 +481,7 @@ def render(b):
             print("    %-5s %s" % (mark, q["question"][:88]))
         print()
     if b["terms"]:
-        print("  VOCABULARY — terms used across the field (pages/mentions)")
+        print("  TERMS COMPETITORS USE (pages/competitors)")
         line = []
         for t in b["terms"]:
             line.append("%s (%d/%d)" % (t["term"], t["pages"], b["competitors"]))
@@ -511,15 +515,15 @@ def to_markdown(b):
     A("")
     A("## Must cover")
     A("")
-    A("Topics most competitors treat as mandatory.")
+    A("Topics on at least half of the competing pages, and on at least 2.")
     A("")
     for m in b["must_cover"]:
-        A("- **%s** — %d of %d competitors" % (m["topic"], m["competitors"], b["competitors"]))
+        A("- **%s**: %d of %d competitors" % (m["topic"], m["competitors"], b["competitors"]))
     A("")
     if b["gaps"]:
         A("## Coverage gaps")
         A("")
-        A("Only one competitor covers each of these. Cheapest route to a more complete page.")
+        A("Only one competitor covers each of these.")
         A("")
         for g in b["gaps"]:
             A("- %s" % g["topic"])
@@ -538,7 +542,7 @@ def to_markdown(b):
     A("## Sources")
     A("")
     for p in b["pages"]:
-        A("- [%s](%s) — %d words, %d subheadings" % (p["title"] or p["url"], p["url"],
+        A("- [%s](%s): %d words, %d subheadings" % (p["title"] or p["url"], p["url"],
                                                      p["words"], p["headings"]))
     return "\n".join(L) + "\n"
 
@@ -655,16 +659,16 @@ def selftest():
 def main():
     ap = argparse.ArgumentParser(
         prog="content_brief_builder.py",
-        description="Turn the pages already ranking into a content brief. Zero dependencies.",
-        epilog="You supply the competing URLs — there is no SERP API here, which is why "
-               "it needs no key. Three to eight competitors is the useful range.")
+        description="Build a content brief from competing pages.",
+        epilog="You supply the competing URLs, so no SERP API or key is needed. "
+               "3 to 8 competitors works well.")
     ap.add_argument("pages", nargs="*", help="competitor URLs or local .html paths")
     ap.add_argument("--urls", metavar="FILE", help="text file of URLs, one per line")
-    ap.add_argument("--topic", default="", help="the target topic/keyword, for labelling")
+    ap.add_argument("--topic", default="", help="target keyword, used to label the brief")
     ap.add_argument("--questions", type=int, default=15, help="questions to list (default 15)")
     ap.add_argument("--out", metavar="FILE", help="write the brief as markdown")
     ap.add_argument("--workers", type=int, default=4, help="concurrent fetches (default 4)")
-    ap.add_argument("--delay", type=float, default=0.3, help="seconds between fetches")
+    ap.add_argument("--delay", type=float, default=0.3, help="seconds each worker waits before a fetch (default 0.3)")
     ap.add_argument("--json", action="store_true", help="machine-readable output")
     ap.add_argument("--selftest", action="store_true", help="verify the analysis internals")
     ap.add_argument("-q", "--quiet", action="store_true", help="suppress progress")
@@ -702,11 +706,11 @@ def main():
                 failed.append((src, str(e)))
     if failed and verbose:
         for s, e in failed:
-            print("  ! %s — %s" % (s, e), file=sys.stderr)
+            print("  ! %s: %s" % (s, e), file=sys.stderr)
     if not pages:
         raise SystemExit("No pages could be read.")
     if len(pages) < 3 and verbose:
-        print("note: fewer than 3 competitors — consensus will be weak.", file=sys.stderr)
+        print("note: with fewer than 3 competitors, the topics covered by most of them say little.", file=sys.stderr)
 
     brief = build_brief(pages, args.topic, args)
     if args.out:
